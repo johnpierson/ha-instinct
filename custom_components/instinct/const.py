@@ -62,3 +62,4 @@ ON_STATES = {"on", "open", "playing", "home", "heat", "cool", "auto"}
 OFF_STATES = {"off", "closed", "idle", "paused", "away"}
 # States that clearly mean "active" for the already-in-state guard.
 ACTIVE_STATES = {"on", "open", "playing", "home"}
+UNAVAILABLE_STATES = {"unavailable", "unknown"}

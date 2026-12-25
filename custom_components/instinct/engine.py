@@ -47,6 +47,7 @@ from .const import (
     DEFAULT_TIME_WINDOW_MINUTES,
     OFF_STATES,
     ON_STATES,
+    UNAVAILABLE_STATES,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -486,7 +487,9 @@ class InstinctEngine:
             for st in states:
                 state = getattr(st, "state", None)
                 lc = getattr(st, "last_changed", None)
-                if state is None or lc is None:
+                # Skip availability gaps without forgetting the last real
+                # state, so off -> unavailable -> on still counts as turn_on.
+                if state is None or lc is None or state in UNAVAILABLE_STATES:
                     continue
                 # Keep tz-aware local time so arithmetic with dt_util.now()
                 # (also tz-aware) doesn't mix naive/aware datetimes.
@@ -578,6 +581,9 @@ class InstinctEngine:
 
     @staticmethod
     def _infer_service(from_s: str, to_s: str) -> str | None:
+        # A device dropping off or coming back is not a user action.
+        if from_s in UNAVAILABLE_STATES or to_s in UNAVAILABLE_STATES:
+            return None
         was_on = from_s in ON_STATES
         now_on = to_s in ON_STATES
         if to_s in OFF_STATES or (was_on and not now_on):
