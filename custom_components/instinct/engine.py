@@ -369,10 +369,14 @@ class InstinctEngine:
 
     # ------------------------------------------------------------- execution
     async def _execute(self, cand: Candidate) -> None:
+        service = cand.service
+        if cand.domain == "cover":
+            # Covers have no turn_on/turn_off services.
+            service = "open_cover" if service == "turn_on" else "close_cover"
         await self.hass.services.async_call(
-            cand.domain, cand.service, {"entity_id": cand.entity_id}, blocking=False
+            cand.domain, service, {"entity_id": cand.entity_id}, blocking=False
         )
-        _LOGGER.info("Instinct executed %s on %s", cand.service, cand.entity_id)
+        _LOGGER.info("Instinct executed %s on %s", service, cand.entity_id)
 
     # --------------------------------------------------------- notifications
     async def _ask(self, cands: list[Candidate], ctx: str) -> None:
