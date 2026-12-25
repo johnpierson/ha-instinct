@@ -59,6 +59,9 @@ class Candidate:
     score: float = 0.0
     samples: int = 0
     reasons: list[str] = field(default_factory=list)
+    # Feedback for the current context: confirm/auto vs reject counts.
+    good: int = 0
+    bad: int = 0
 
     @property
     def domain(self) -> str:
@@ -205,8 +208,7 @@ class InstinctEngine:
 
         # Single-action (default).
         best = candidates[0]
-        conf, samples = await self._confidence(ctx, best)
-        best.samples = samples
+        conf, samples = self._confidence(best)
 
         _LOGGER.info(
             "Instinct best: %s %s score=%.2f conf=%.2f n=%d reasons=%s",
@@ -333,9 +335,13 @@ class InstinctEngine:
             cand.score += w
             cand.samples += 1
 
+        feedback = await self.hass.async_add_executor_job(
+            self._feedback_counts, self._context_key(now)
+        )
         results = []
         for cand in scores.values():
-            await self._apply_feedback(cand, now)
+            cand.good, cand.bad = feedback.get(cand.key, (0, 0))
+            cand.score *= 1.25**cand.good * 0.5**cand.bad
             if cand.score < min_score:
                 continue
             if not self._is_actionable(cand):
@@ -346,25 +352,10 @@ class InstinctEngine:
         results.sort(key=lambda c: c.score, reverse=True)
         return results
 
-    async def _apply_feedback(self, cand: Candidate, now: datetime) -> None:
-        ctx = self._context_key(now)
-        rows = await self.hass.async_add_executor_job(
-            self._feedback_rows, ctx, cand.entity_id, cand.service
-        )
-        for (outcome,) in rows:
-            if outcome in ("confirm", "auto", "override"):
-                cand.score *= 1.25
-            elif outcome == "reject":
-                cand.score *= 0.5
-
-    async def _confidence(self, ctx: str, cand: Candidate) -> tuple[float, int]:
-        rows = await self.hass.async_add_executor_job(
-            self._feedback_rows, ctx, cand.entity_id, cand.service
-        )
-        good = sum(1 for (o,) in rows if o in ("confirm", "auto", "override"))
-        bad = sum(1 for (o,) in rows if o == "reject")
-        n = good + bad
-        conf = (good + 1) / (n + 2)  # Laplace-smoothed
+    @staticmethod
+    def _confidence(cand: Candidate) -> tuple[float, int]:
+        n = cand.good + cand.bad
+        conf = (cand.good + 1) / (n + 2)  # Laplace-smoothed
         return conf, n
 
     # ------------------------------------------------------------- execution
@@ -529,15 +520,23 @@ class InstinctEngine:
             out.append((entity_id, local, service))
         return out
 
-    def _feedback_rows(self, ctx: str, entity_id: str, service: str):
+    def _feedback_counts(self, ctx: str) -> dict[str, tuple[int, int]]:
+        """(good, bad) feedback counts per candidate key for one context."""
         con = sqlite3.connect(self.db_path)
         rows = con.execute(
-            "SELECT outcome FROM feedback WHERE context_key=? AND entity_id=? "
-            "AND service=?",
-            (ctx, entity_id, service),
+            "SELECT entity_id, service, outcome FROM feedback WHERE context_key=?",
+            (ctx,),
         ).fetchall()
         con.close()
-        return rows
+        counts: dict[str, tuple[int, int]] = {}
+        for entity_id, service, outcome in rows:
+            good, bad = counts.get(f"{entity_id}|{service}", (0, 0))
+            if outcome in ("confirm", "auto", "override"):
+                good += 1
+            elif outcome == "reject":
+                bad += 1
+            counts[f"{entity_id}|{service}"] = (good, bad)
+        return counts
 
     async def _record(self, ctx: str, cand: Candidate, outcome: str) -> None:
         def _insert():
