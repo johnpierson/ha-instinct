@@ -116,9 +116,11 @@ class InstinctEngine:
                 return
             new = event.data.get("new_state")
             old = event.data.get("old_state")
-            if new is None:
+            # Skip removals, entity additions (no previous state) and
+            # attribute-only updates; only real state changes are actions.
+            if new is None or old is None or old.state == new.state:
                 return
-            service = self._infer_service(old.state if old else "", new.state)
+            service = self._infer_service(old.state, new.state)
             if service is None:
                 return
             ctx = getattr(new, "context", None)
